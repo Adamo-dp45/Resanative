@@ -4,6 +4,7 @@ import * as Sharing from 'expo-sharing';
 import { formatDateTime, formatMoney } from '@/core/format/formatters';
 
 import { heureEmbarquement, isPaid, type Compagnie, type Reservation } from '../api/types';
+import { telechargerBon } from './bonDistant';
 
 /** Échappe le texte dynamique inséré dans le HTML du bon. */
 function escapeHtml(value: string | null | undefined): string {
@@ -91,17 +92,34 @@ function buildVoucherHtml(
 </html>`;
 }
 
+/** Le bon composé ICI : le repli quand le serveur est hors d'atteinte. */
+async function composerLocalement(
+  reservation: Reservation,
+  compagnie?: Compagnie | null,
+): Promise<string> {
+  const html = buildVoucherHtml(reservation, compagnie);
+  // 80 mm ≈ 227 pt de large ; la hauteur se pagine selon le contenu.
+  const { uri } = await Print.printToFileAsync({ html, width: 227, height: 650 });
+
+  return uri;
+}
+
 /**
- * Génère le bon PDF et ouvre la feuille système de partage/enregistrement.
- * Lève si la génération échoue ; l'appelant gère le retour utilisateur.
+ * Récupère le bon — du serveur, ou composé ici à défaut — et ouvre la feuille système de
+ * partage/enregistrement. Lève si rien ne peut être produit ; l'appelant gère le retour
+ * utilisateur.
  */
 export async function downloadVoucher(
   reservation: Reservation,
   compagnie?: Compagnie | null,
 ): Promise<void> {
-  const html = buildVoucherHtml(reservation, compagnie);
-  // 80 mm ≈ 227 pt de large ; la hauteur se pagine selon le contenu.
-  const { uri } = await Print.printToFileAsync({ html, width: 227, height: 650 });
+  /*
+    LE BON VIENT DU SERVEUR (20/10/2026) : une seule maquette pour les deux apps de réservation
+    et pour le guichet. Le HTML ci-dessus n'est plus une seconde version mais le REPLI hors
+    ligne — le client peut vouloir rouvrir son bon sans réseau.
+  */
+  const distant = await telechargerBon(reservation.code, reservation.contactclient);
+  const uri = distant ?? (await composerLocalement(reservation, compagnie));
 
   if (await Sharing.isAvailableAsync()) {
     await Sharing.shareAsync(uri, {
